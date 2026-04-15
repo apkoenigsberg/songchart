@@ -13,6 +13,7 @@ import os
 import time
 from pathlib import Path
 
+import requests
 import lyricsgenius
 from dotenv import load_dotenv
 
@@ -48,34 +49,45 @@ def clean_lyrics(raw: str | None) -> str | None:
     return "\n".join(lines).strip() or None
 
 
-def get_all_albums(genius: lyricsgenius.Genius) -> list[dict]:
+def _api_get(token: str, path: str, params: dict = None) -> dict:
+    """Make a GET request to the official Genius API."""
+    resp = requests.get(
+        f"https://api.genius.com{path}",
+        headers={"Authorization": f"Bearer {token}"},
+        params=params or {},
+    )
+    resp.raise_for_status()
+    return resp.json().get("response", {})
+
+
+def get_all_albums(token: str) -> list[dict]:
     """Fetch all albums for the artist, handling pagination."""
     albums = []
     page = 1
     while True:
-        resp = genius.artist_albums(ARTIST_ID, per_page=50, page=page)
-        batch = resp.get("albums", [])
+        data = _api_get(token, f"/artists/{ARTIST_ID}/albums", {"per_page": 50, "page": page})
+        batch = data.get("albums", [])
         if not batch:
             break
         albums.extend(batch)
-        next_page = resp.get("next_page")
+        next_page = data.get("next_page")
         if not next_page:
             break
         page = next_page
     return albums
 
 
-def get_album_tracks(genius: lyricsgenius.Genius, album_id: int) -> list[dict]:
+def get_album_tracks(token: str, album_id: int) -> list[dict]:
     """Fetch all tracks for an album."""
     tracks = []
     page = 1
     while True:
-        resp = genius.album_tracks(album_id, per_page=50, page=page)
-        batch = resp.get("tracks", [])
+        data = _api_get(token, f"/albums/{album_id}/tracks", {"per_page": 50, "page": page})
+        batch = data.get("tracks", [])
         if not batch:
             break
         tracks.extend(batch)
-        next_page = resp.get("next_page")
+        next_page = data.get("next_page")
         if not next_page:
             break
         page = next_page
@@ -104,7 +116,7 @@ def main():
         print(f"Resuming — {len(existing)} songs already scraped.")
 
     print("Fetching albums...")
-    albums = get_all_albums(genius)
+    albums = get_all_albums(token)
     print(f"Found {len(albums)} albums.")
 
     # Build a flat list of (song_api_path, song_data, album_name) deduped by api_path
@@ -115,7 +127,7 @@ def main():
         album_name = album["name"]
         release_year = (album.get("release_date_components") or {}).get("year")
         print(f"  Fetching tracklist: {album_name}")
-        tracks = get_album_tracks(genius, album["id"])
+        tracks = get_album_tracks(token, album["id"])
         for track in tracks:
             song = track.get("song", {})
             api_path = song.get("api_path")
